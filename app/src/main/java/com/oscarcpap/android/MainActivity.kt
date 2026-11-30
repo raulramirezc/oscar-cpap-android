@@ -173,7 +173,7 @@ fun OscarCpapScreen() {
                         EventsListCard(
                             events = session.events,
                             modifier = Modifier.weight(1f),
-                            onSelect = ::focusEvent
+                            onSelect = { focusEvent(it) }
                         )
                     }
 
@@ -208,7 +208,7 @@ fun OscarCpapScreen() {
                     EventsListCard(
                         events = session.events,
                         modifier = Modifier.weight(0.7f).fillMaxWidth(),
-                        onSelect = ::focusEvent
+                        onSelect = { focusEvent(it) }
                     )
                 }
             }
