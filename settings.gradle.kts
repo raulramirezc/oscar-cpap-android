@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "OscarCpapAndroid"
+rootProject.name = "oscar-cpap-android"
 include(":app")
