@@ -1,11 +1,15 @@
-name: Build OSCAR Android APK
+name: Build & Release OSCAR Android APK
 
 on:
   push:
     branches: [ "main" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -26,7 +30,6 @@ jobs:
       - name: Install Android NDK and CMake
         run: |
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
-          echo "Using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "ndk;26.3.11579264" "cmake;3.22.1" "platform-tools"
 
@@ -35,11 +38,47 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+      - name: Decode Release Keystore (optional)
+        if: ${{ env.KEYSTORE_B64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      - name: Upload APK artifact
+      - name: Build Debug & Release APKs
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle assembleDebug assembleRelease --stacktrace
+
+      - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: oscar-cpap-android-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Package Release Assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          mkdir -p dist
+          TAG="${GITHUB_REF_NAME}"
+          cp app/build/outputs/apk/release/app-release.apk "dist/oscar-cpap-pro-${TAG}.apk"
+          (cd dist && sha256sum "oscar-cpap-pro-${TAG}.apk" > SHA256SUMS.txt)
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          APK="dist/oscar-cpap-pro-${TAG}.apk"
+          SUMS="dist/SHA256SUMS.txt"
+          NOTES="OSCAR CPAP Pro for Android (${TAG}): Native C++17 NDK EDF/EDF+ engine, LTTB waveforms, adaptive foldable/tablet Compose UI, SAF SD vault sync, and stylus crosshair HUD. Download ${APK##*/} below to install on Android 8.0+ (arm64-v8a)."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$SUMS" --clobber
+          else
+            gh release create "$TAG" "$APK" "$SUMS"               --title "OSCAR CPAP Pro ${TAG}"               --notes "$NOTES"               --generate-notes
+          fi
